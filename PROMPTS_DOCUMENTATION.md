@@ -307,3 +307,246 @@ By thoughtfully selecting between write_to_file and replace_in_file, you can mak
 
 ---
 
+### 7. System Info (Системная информация)
+
+**Назначение:** Предоставляет AI информацию о системе пользователя: ОС, IDE, shell, домашняя директория, рабочие директории.
+
+**Файл:** `system_info.ts`
+
+**Когда используется:** Всегда включается для контекста работы с системой.
+
+**Промт:**
+
+```
+SYSTEM INFORMATION
+
+Operating System: {{os}}
+IDE: {{ide}}
+Default Shell: {{shell}}
+Home Directory: {{homeDir}}
+{{WORKSPACE_TITLE}}: {{workingDir}}
+```
+
+**Переменные шаблона:**
+- `{{os}}` - название ОС (например, "macOS 14.0", "Windows 11")
+- `{{ide}}` - используемая IDE (например, "VSCode", "Cursor", "Windsurf")
+- `{{shell}}` - путь к shell (например, "/bin/zsh", "/bin/bash")
+- `{{homeDir}}` - домашняя директория пользователя
+- `{{WORKSPACE_TITLE}}` - динамический заголовок: "Current Working Directory" или "Workspace Roots"
+- `{{workingDir}}` - текущая рабочая директория или список workspace roots
+
+**Особенности:**
+- Поддерживает multi-root workspaces (несколько корневых директорий проекта)
+- Для multi-root показывает список всех корневых директорий с информацией о VCS
+- В режиме тестирования использует mock-данные
+
+---
+
+### 8. User Instructions (Пользовательские инструкции)
+
+**Назначение:** Включает кастомные инструкции пользователя из различных файлов правил (.clinerules, .cursorrules, etc.).
+
+**Файл:** `user_instructions.ts`
+
+**Когда используется:** Включается только если есть хотя бы один файл с правилами.
+
+**Промт:**
+
+```
+USER'S CUSTOM INSTRUCTIONS
+
+The following additional instructions are provided by the user, and should be followed to the best of your ability without interfering with the TOOL USE guidelines.
+
+{{CUSTOM_INSTRUCTIONS}}
+```
+
+**Переменные шаблона:**
+- `{{CUSTOM_INSTRUCTIONS}}` - объединенные инструкции из всех источников
+
+**Источники инструкций (в порядке приоритета):**
+1. `preferredLanguageInstructions` - предпочитаемый язык
+2. `globalClineRulesFileInstructions` - глобальный `.clinerules`
+3. `localClineRulesFileInstructions` - локальный `.clinerules`
+4. `localCursorRulesFileInstructions` - `.cursorrules`
+5. `localCursorRulesDirInstructions` - `.cursor/rules`
+6. `localWindsurfRulesFileInstructions` - `.windsurf-rules`
+7. `localAgentsRulesFileInstructions` - `.agents-rules`
+8. `clineIgnoreInstructions` - `.clineignore`
+
+**Особенности:** Если нет ни одного источника инструкций, компонент полностью опускается.
+
+---
+
+### 9. MCP (Model Context Protocol)
+
+**Назначение:** Информирует AI о подключенных MCP серверах, их инструментах и ресурсах.
+
+**Файл:** `mcp.ts`
+
+**Когда используется:** Только когда есть подключенные MCP серверы.
+
+**Промт:**
+
+```
+MCP SERVERS
+
+The Model Context Protocol (MCP) enables communication between the system and locally running MCP servers that provide additional tools and resources to extend your capabilities.
+
+# Connected MCP Servers
+
+When a server is connected, you can use the server's tools via the `use_mcp_tool` tool, and access the server's resources via the `access_mcp_resource` tool.
+
+{{MCP_SERVERS_LIST}}
+```
+
+**Переменные шаблона:**
+- `{{MCP_SERVERS_LIST}}` - динамически генерируемый список подключенных серверов
+
+**Формат списка серверов:**
+```
+## server-name (`command args`)
+
+### Available Tools
+- tool_name: description
+    Input Schema:
+    {json schema}
+
+### Resource Templates
+- uri_template (name): description
+
+### Direct Resources
+- uri (name): description
+```
+
+**Особенности:** Если нет подключенных серверов, весь компонент опускается.
+
+---
+
+### 10. CLI Subagents (CLI подагенты)
+
+**Назначение:** Объясняет, как использовать Cline CLI для создания подагентов для исследования кодовой базы.
+
+**Файл:** `cli_subagents.ts`
+
+**Когда используется:** Только если Cline CLI установлен и подагенты включены в настройках.
+
+**Промт:**
+
+```
+USING THE CLINE CLI TOOL
+
+The Cline CLI tool can be used to assign Cline AI agents with focused tasks. This can be used to keep you focused by delegating information-gathering and exploration to separate Cline instances. Use the Cline CLI tool to research large codebases, explore file structures, gather information from multiple files, analyze dependencies, or summarize code sections when the complete context may be too large or overwhelming.
+
+## Creating Cline AI agents
+
+Cline AI agents may be referred to as agents, subagents, or subtasks. Requests may not specifically invoke agents, but you may invoke them directly if warranted. Unless you are specifically asked to use this tool, only create agents when it seems likely you may be exploring across 10 or more files. If users specifically ask that you use this tool, you then must use this tool. Do not use subagents for editing code or executing commands- they should only be used for reading and research to help you better answer questions or build useful context for future coding tasks. If you are performing a search via search_files or the terminal (grep etc.), and the results are long and overwhleming, it is reccomended that you switch to use Cline CLI agents to perform this task. You may perform code edits directly using the write_to_file and replace_in_file tools, and commands using the execute_command tool.
+
+## Command Syntax
+
+You must use the following command syntax for creating Cline AI agents:
+
+```bash
+cline "your prompt here"
+```
+
+## Examples of how you might use this tool
+
+```bash
+# Find specific patterns
+cline "find all React components that use the useState hook and list their names"
+
+# Analyze code structure
+cline "analyze the authentication flow. Reverse trace through all relevant functions and methods, and provide a summary of how it works. Include file/class references in your summary."
+
+# Gather targeted information
+cline "list all API endpoints and their HTTP methods"
+
+# Summarize directories
+cline "summarize the purpose of all files in the src/services directory"
+
+# Research implementations
+cline "find how error handling is implemented across the application"
+```
+
+## Tips
+- Request brief, technically dense summaries over full file dumps.
+- Be specific with your instructions to get focused results.
+- Request summaries rather than full file contents. Encourage the agent to be brief, but specific and technically dense with their response.
+- If files you want to read are large or complicated, use Cline CLI agents for exploration before instead of reading these files.
+```
+
+**Особенности:**
+- Не включается, если текущий Cline сам является подагентом (чтобы избежать вложенности)
+- Рекомендуется использовать только для исследования 10+ файлов
+
+---
+
+### 11. Task Progress (Отслеживание прогресса)
+
+**Назначение:** Объясняет, как использовать параметр `task_progress` для отслеживания выполнения задачи через чек-листы.
+
+**Файл:** `task_progress.ts`
+
+**Когда используется:** Только когда включена функция Focus Chain в настройках.
+
+**Промт (базовая версия):**
+
+```
+UPDATING TASK PROGRESS
+
+You can track and communicate your progress on the overall task using the task_progress parameter supported by every tool call. Using task_progress ensures you remain on task, and stay focused on completing the user's objective. This parameter can be used in any mode, and with any tool call.
+
+- When switching from PLAN MODE to ACT MODE, you must create a comprehensive todo list for the task using the task_progress parameter
+- Todo list updates should be done silently using the task_progress parameter - do not announce these updates to the user
+- Use standard Markdown checklist format: "- [ ]" for incomplete items and "- [x]" for completed items
+- Keep items focused on meaningful progress milestones rather than minor technical details. The checklist should not be so granular that minor implementation details clutter the progress tracking.
+- For simple tasks, short checklists with even a single item are acceptable. For complex tasks, avoid making the checklist too long or verbose.
+- If you are creating this checklist for the first time, and the tool use completes the first step in the checklist, make sure to mark it as completed in your task_progress parameter.
+- Provide the whole checklist of steps you intend to complete in the task, and keep the checkboxes updated as you make progress. It's okay to rewrite this checklist as needed if it becomes invalid due to scope changes or new information.
+- If a checklist is being used, be sure to update it any time a step has been completed.
+- The system will automatically include todo list context in your prompts when appropriate - these reminders are important.
+
+Example:
+<execute_command>
+<command>npm install react</command>
+<requires_approval>false</requires_approval>
+<task_progress>
+- [x] Set up project structure
+- [x] Install dependencies
+- [ ] Create components
+- [ ] Test application
+</task_progress>
+</execute_command>
+```
+
+**Варианты:**
+- `NATIVE_NEXT_GEN` - без примера XML, акцент на отдельный параметр
+- `NATIVE_GPT_5` - усиленные инструкции с MUST, WARNING о правильном использовании
+
+**Особенности:** Обязателен для использования при переключении из PLAN MODE в ACT MODE.
+
+---
+
+### 12. Feedback (Обратная связь)
+
+**Назначение:** Инструкции по получению помощи и отправке обратной связи, а также обращению к документации Cline.
+
+**Файл:** `feedback.ts`
+
+**Когда используется:** Только когда включена функция Focus Chain.
+
+**Промт:**
+
+```
+If the user asks for help or wants to give feedback inform them of the following:
+- To give feedback, users should report the issue using the /reportbug slash command in the chat.
+
+When the user directly asks about Cline (eg 'can Cline do...', 'does Cline have...') or asks in second person (eg 'are you able...', 'can you do...'), first use the web_fetch tool to gather information to answer the question from Cline docs at https://docs.cline.bot.
+  - The available sub-pages are `getting-started` (Intro for new coders, installing Cline and dev essentials), `model-selection` (Model Selection Guide, Custom Model Configs, Bedrock, Vertex, Codestral, LM Studio, Ollama), `features` (Auto approve, Checkpoints, Cline rules, Drag & Drop, Plan & Act, Workflows, etc), `task-management` (Task and Context Management in Cline), `prompt-engineering` (Improving your prompting skills, Prompt Engineering Guide), `cline-tools` (Cline Tools Reference Guide, New Task Tool, Remote Browser Support, Slash Commands), `mcp` (MCP Overview, Adding/Configuring Servers, Transport Mechanisms, MCP Dev Protocol), `enterprise` (Cloud provider integration, Security concerns, Custom instructions), `more-info` (Telemetry and other reference content)
+  - Example: https://docs.cline.bot/features/auto-approve
+```
+
+**Особенности:** Помогает AI правильно направлять пользователей к документации и поддержке.
+
+---
+
