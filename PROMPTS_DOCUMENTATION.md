@@ -1010,3 +1010,281 @@ You seem to be having trouble proceeding. The user has provided the following fe
 
 ---
 
+## Управление контекстом и MCP
+
+### Context Management (Управление контекстом)
+
+**Расположение:** `/src/core/prompts/contextManagement.ts`
+
+#### Summarize Task Prompt (Промт для суммаризации)
+
+**Назначение:** Когда контекст разговора заканчивается, этот промт инструктирует AI создать детальную сводку для продолжения работы.
+
+**Когда используется:** Автоматически активируется, когда контекстное окно близко к заполнению.
+
+**Промт (сокращенная версия):**
+
+```xml
+<explicit_instructions type="summarize_task">
+The current conversation is rapidly running out of context. Now, your urgent task is to create a comprehensive detailed summary of the conversation so far, paying close attention to the user's explicit requests and your previous actions.
+This summary should be thorough in capturing technical details, code patterns, and architectural decisions that would be essential for continuing development work without losing context.
+
+You have only two options: If you are immediately prepared to call the attempt_completion tool, and have completed all items in your task_progress list, you may call attempt_completion at this time. If you are not prepared to call the attempt_completion tool, and have not completed all items in your task_progress list, you must call the summarize_task tool - in this case you must call the summarize_task tool whether you are in PLAN or ACT mode.
+
+You MUST ONLY respond to this message by using either the attempt_completion tool or the summarize_task tool call. When using the summarize_task tool call, you must include ALL information in the summary required for continuing with the task at hand. This is because you will lose access to all messages other than this summary.
+
+When responding with the summarize_task tool call, follow these instructions:
+
+Before providing your final summary, wrap your analysis in <thinking> tags to organize your thoughts and ensure you've covered all necessary points. In your analysis process:
+1. Chronologically analyze each message and section of the conversation. For each section thoroughly identify:
+   - The user's explicit requests and intents
+   - Your approach to addressing the user's requests
+   - Key decisions, technical concepts and code patterns
+   - Specific details like file names, full code snippets, function signatures, file edits, etc
+2. Double-check for technical accuracy and completeness, addressing each required element thoroughly.
+
+Your summary should include the following sections:
+1. Primary Request and Intent: Capture all of the user's explicit requests and intents in detail
+2. Key Technical Concepts: List all important technical concepts, technologies, and frameworks discussed.
+3. Files and Code Sections: Enumerate specific files and code sections examined, modified, or created.
+4. Problem Solving: Document problems solved and any ongoing troubleshooting efforts.
+5. Pending Tasks: Outline any pending tasks that you have explicitly been asked to work on.
+6. Task Evolution: If the user provided additional requests or modified the original task during the conversation, document this progression
+7. Current Work: Describe in detail precisely what was being worked on immediately before this summary request
+8. Next Step: List the next step that you will take that is related to the most recent work you were doing.
+9. Required Files: List the most important files needed for continuing the work
+10. You should pay special attention to the most recent user message, as it indicates the user's most recent intent.
+
+Usage:
+<summarize_task>
+<context>Your detailed summary</context>
+<task_progress>task_progress list here (if Focus Chain enabled)</task_progress>
+</summarize_task>
+</explicit_instructions>
+```
+
+**Особенности:**
+- 10-секционная структура сводки для полноты
+- Требует хронологический анализ всего разговора
+- Включает task_progress если Focus Chain включен
+- Критично для сохранения контекста при длинных сессиях
+- Поддерживает multi-root workspaces с синтаксисом `@workspace:path`
+
+---
+
+### MCP Documentation Prompt
+
+**Расположение:** `/src/core/prompts/loadMcpDocumentation.ts`
+
+**Назначение:** Загружает документацию по созданию и использованию MCP (Model Context Protocol) серверов.
+
+**Когда используется:** Вызывается инструментом `load_mcp_documentation` когда нужна информация о MCP.
+
+**Содержание:** Динамически загружаемая документация о:
+- Создании MCP серверов
+- Transport механизмах (stdio, SSE)
+- Определении инструментов и ресурсов
+- Интеграции с Cline
+
+---
+
+## Промты для API-провайдеров
+
+**Расположение:** `/src/core/api/transform/`
+
+Разные AI-провайдеры требуют разного форматирования системных промтов и сообщений.
+
+### 1. OpenAI o1 Format
+
+**Файл:** `o1-format.ts`
+
+**Назначение:** Специальная обработка для моделей OpenAI o1, которые имеют встроенную цепь рассуждений.
+
+**Особенности:**
+- Обертывает системный промт в специальный формат для o1
+- Адаптирует формат инструментов для o1's reasoning capabilities
+- Использует специальный промт "Instructions for Formulating Your Response"
+
+---
+
+### 2. OpenAI r1 Format
+
+**Файл:** `r1-format.ts`
+
+**Назначение:** Форматирование для моделей OpenAI r1.
+
+**Особенности:**
+- R1-специфичное форматирование промтов
+- Адаптация под особенности r1 API
+
+---
+
+### 3. Mistral Format
+
+**Файл:** `mistral-format.ts`
+
+**Назначение:** Конвертация сообщений для Mistral AI API.
+
+**Особенности:**
+- Преобразование Anthropic-формата в Mistral-формат
+- Адаптация tool calls для Mistral
+
+---
+
+### 4. Gemini Format
+
+**Файл:** `gemini-format.ts`
+
+**Назначение:** Конвертация сообщений для Google Gemini API.
+
+**Особенности:**
+- Преобразование в формат Google AI
+- Обработка multi-modal контента (текст + изображения)
+- Адаптация tool definitions для Gemini
+
+---
+
+### 5. Native Format Handlers
+
+**Файлы:**
+- `openai-format.ts` - стандартный OpenAI
+- `vercel-ai-gateway-stream.ts` - Vercel AI Gateway
+- `openrouter-stream.ts` - OpenRouter
+
+**Назначение:** Стандартное форматирование для соответствующих API.
+
+---
+
+## Варианты промтов для разных моделей
+
+**Расположение:** `/src/core/prompts/system-prompt/variants/`
+
+Cline имеет 8 вариантов системных промтов, оптимизированных для разных семейств моделей:
+
+### 1. Next-Gen (Claude 3.5+)
+
+**Файлы:** `next-gen/config.ts`, `next-gen/template.ts`
+
+**Назначение:** Оптимизирован для новейших моделей Claude от Anthropic.
+
+**Особенности:**
+- Расширенные возможности thinking
+- Оптимизированные tool descriptions
+- Улучшенная структура промта
+
+---
+
+### 2. Native Next-Gen
+
+**Файлы:** `native-next-gen/config.ts`, `native-next-gen/template.ts`
+
+**Назначение:** Использует нативный Anthropic API.
+
+---
+
+### 3. GPT-5
+
+**Файлы:** `gpt-5/config.ts`, `gpt-5/template.ts`
+
+**Назначение:** Оптимизирован для OpenAI GPT-5.
+
+---
+
+### 4. Native GPT-5
+
+**Файлы:** `native-gpt-5/config.ts`, `native-gpt-5/template.ts`
+
+**Назначение:** Использует нативный OpenAI API для GPT-5.
+
+---
+
+### 5. Native GPT-5.1
+
+**Файлы:** `native-gpt-5-1/config.ts`, `native-gpt-5-1/overrides.ts`, `native-gpt-5-1/template.ts`
+
+**Назначение:** Специальные оптимизации для GPT-5.1.
+
+**Особенности:**
+- Component overrides для специфичных инструкций
+- Улучшенные task_progress инструкции
+
+---
+
+### 6. Hermes
+
+**Файлы:** `hermes/config.ts`, `hermes/overrides.ts`, `hermes/template.ts`
+
+**Назначение:** Оптимизирован для Nous Hermes моделей.
+
+---
+
+### 7. GLM
+
+**Файлы:** `glm/config.ts`, `glm/overrides.ts`, `glm/template.ts`
+
+**Назначение:** Оптимизирован для Zhipu GLM моделей.
+
+---
+
+### 8. XS (Compact)
+
+**Файлы:** `xs/config.ts`, `xs/overrides.ts`, `xs/template.ts`
+
+**Назначение:** Компактная версия для моделей с ограниченным контекстом.
+
+**Особенности:**
+- Сокращенные инструкции
+- Минимизированные примеры
+- Оптимизация токенов
+
+---
+
+## Структура variant файлов
+
+Каждый вариант состоит из:
+
+**config.ts:**
+```typescript
+{
+  id: "variant-id",
+  family: "model-family",
+  matcher: (context) => boolean, // Функция определения применимости
+  enabledComponents: [...],       // Включенные компоненты
+  disabledComponents: [...],      // Отключенные компоненты
+}
+```
+
+**template.ts:**
+```typescript
+{
+  componentOverrides: {
+    [ComponentName]: {
+      template: "custom template text..."
+    }
+  }
+}
+```
+
+**overrides.ts** (опционально):
+```typescript
+{
+  // Специфичные переопределения компонентов
+}
+```
+
+---
+
+## Заключение
+
+Система промтов Cline представляет собой:
+
+- **Модульную архитектуру**: 17 компонентов, 21 инструмент, 8 вариантов для моделей
+- **Динамическую генерацию**: Промты строятся в runtime на основе контекста
+- **Оптимизацию под модели**: Специальные варианты для Claude, GPT-5, Gemini, и других
+- **Контекстную адаптацию**: Промты меняются в зависимости от режима, настроек, MCP серверов
+- **Управление контекстом**: Автоматическая суммаризация при нехватке контекста
+
+**Общее количество prompt-файлов:** 150+
+
+---
+
