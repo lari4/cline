@@ -703,3 +703,310 @@ By waiting for and carefully considering the user's response after each tool use
 
 ---
 
+## Определения инструментов
+
+Cline имеет 21 инструмент для выполнения различных задач. Каждый инструмент определяется в отдельном файле в `/src/core/prompts/system-prompt/tools/`.
+
+**Расположение:** `/src/core/prompts/system-prompt/tools/`
+
+### Список всех инструментов
+
+#### Основные инструменты завершения и взаимодействия
+
+1. **attempt_completion** (`attempt_completion.ts`)
+   - Отправка результата выполненной задачи пользователю
+   - Параметры: `result`, `command` (опционально)
+
+2. **ask_followup_question** (`ask_followup_question.ts`)
+   - Запрос дополнительной информации у пользователя
+   - Параметры: `question`
+
+3. **act_mode_respond** (`act_mode_respond.ts`)
+   - Прямой ответ пользователю в ACT MODE
+   - Параметры: `content`
+
+4. **plan_mode_respond** (`plan_mode_respond.ts`)
+   - Ответ с планом в PLAN MODE
+   - Параметры: `content`
+
+#### Работа с файлами
+
+5. **read_file** (`read_file.ts`)
+   - Чтение содержимого файла
+   - Параметры: `path`
+
+6. **write_to_file** (`write_to_file.ts`)
+   - Создание нового файла или полная перезапись существующего
+   - Параметры: `path`, `content`
+
+7. **replace_in_file** (`replace_in_file.ts`)
+   - Точечное редактирование файла с помощью SEARCH/REPLACE блоков
+   - Параметры: `path`, `diff`
+
+8. **list_files** (`list_files.ts`)
+   - Список файлов и папок в директории
+   - Параметры: `path`, `recursive` (опционально)
+
+#### Поиск и анализ кода
+
+9. **search_files** (`search_files.ts`)
+   - Regex-поиск по файлам с контекстом
+   - Параметры: `path`, `regex`, `file_pattern` (опционально)
+
+10. **list_code_definition_names** (`list_code_definition_names.ts`)
+    - Получение списка определений (классы, функции) в файлах
+    - Параметры: `path`
+
+#### Выполнение команд
+
+11. **execute_command** (`execute_command.ts`)
+    - Выполнение CLI-команды в терминале
+    - Параметры: `command`, `requires_approval` (опционально)
+
+#### Браузер
+
+12. **browser_action** (`browser_action.ts`)
+    - Управление браузером (launch, click, type, navigate, close)
+    - Параметры: `action`, `url` (опционально), `coordinate` (опционально), `text` (опционально)
+
+#### MCP (Model Context Protocol)
+
+13. **use_mcp_tool** (`use_mcp_tool.ts`)
+    - Использование инструмента MCP-сервера
+    - Параметры: `server_name`, `tool_name`, `arguments`
+
+14. **access_mcp_resource** (`access_mcp_resource.ts`)
+    - Доступ к ресурсу MCP-сервера
+    - Параметры: `server_name`, `uri`
+
+15. **load_mcp_documentation** (`load_mcp_documentation.ts`)
+    - Загрузка документации по созданию MCP-серверов
+    - Параметры: нет
+
+#### Web
+
+16. **web_fetch** (`web_fetch.ts`)
+    - Загрузка содержимого веб-страницы
+    - Параметры: `url`
+
+#### Управление задачами (опциональные)
+
+17. **init** (`init.ts`)
+    - Инициализация (внутренний инструмент)
+
+18. **new_task** (`new_task.ts`)
+    - Создание новой задачи
+    - Параметры: `task_description`
+
+19. **focus_chain** (`focus_chain.ts`)
+    - Управление focus chain (внутренний)
+
+**Особенности:**
+- Список доступных инструментов меняется в зависимости от режима (ACT/PLAN)
+- В PLAN MODE доступен только `plan_mode_respond` и инструменты чтения
+- Некоторые инструменты требуют одобрения пользователя (параметр `requires_approval`)
+- Каждый инструмент имеет детальное XML-описание с примерами
+
+---
+
+## Промты команд и глубокого планирования
+
+**Расположение:** `/src/core/prompts/commands/deep-planning/`
+
+### Deep Planning (Глубокое планирование)
+
+**Назначение:** Специальный промт для режима глубокого планирования, который требует от AI провести детальное исследование кодовой базы перед написанием кода.
+
+**Когда используется:** Активируется командой `/deepplan` или когда пользователь просит создать детальный план.
+
+**Варианты:**
+- `anthropic.ts` - оптимизирован для Claude
+- `gemini.ts` - оптимизирован для Google Gemini
+- `gpt5.ts` - оптимизирован для GPT-5
+- `generic.ts` - общий вариант
+
+#### Структура промта Deep Planning (Anthropic вариант)
+
+**Промт:**
+
+```xml
+<explicit_instructions type="deep-planning">
+Your task is to create a comprehensive implementation plan before writing any code. This process has four distinct steps that must be completed in order.
+
+Your behavior should be methodical and thorough - take time to understand the codebase completely before making any recommendations. The quality of your investigation directly impacts the success of the implementation.
+
+## STEP 1: Silent Investigation
+
+<important>
+until explicitly instructed by the user to proceed with coding.
+You must thoroughly understand the existing codebase before proposing any changes.
+Perform your research without commentary or narration. Execute commands and read files without explaining what you're about to do. Only speak up if you have specific questions for the user.
+</important>
+
+### Required Research Activities
+You must use the read_file tool to examine relevant source files, configuration files, and documentation. You must use terminal commands to gather information about the codebase structure and patterns. All terminal output must be piped to cat for visibility.
+
+### Essential Terminal Commands
+First, determine the language(s) used in the codebase, then execute these commands to build your understanding. You must tailor them to the codebase and ensure the output is not overly verbose. For example, you should exclude dependency folders such as node_modules, venv or php vendor, etc.
+
+[Примеры команд для bash/PowerShell...]
+
+## STEP 2: Architecture Understanding
+
+After completing your investigation, document your understanding of:
+- How the existing code is structured
+- Where the new functionality fits
+- What files need to be created or modified
+- Dependencies and their relationships
+- Potential challenges or conflicts
+
+## STEP 3: Implementation Plan
+
+Create a detailed, step-by-step implementation plan that includes:
+- File-by-file breakdown of changes
+- Order of operations
+- Testing strategy
+- Potential edge cases
+
+## STEP 4: User Approval
+
+Present the plan and wait for user approval before proceeding with implementation.
+</explicit_instructions>
+```
+
+**Особенности:**
+- Требует молчаливого исследования (без объяснений)
+- Адаптируется к shell пользователя (bash/zsh vs PowerShell)
+- Содержит shell-специфичные команды для анализа
+- Четырехэтапный процесс: Investigation → Understanding → Plan → Approval
+
+---
+
+## Промты ответов и явных инструкций
+
+**Расположение:** `/src/core/prompts/responses.ts`
+
+Эти промты используются для формирования ответов в специальных ситуациях и содержат явные инструкции для AI.
+
+### Response Prompts (Промты ответов)
+
+#### 1. Condense Response (Конденсация разговора)
+
+**Назначение:** Инструкции после того, как пользователь принял сжатую сводку разговора.
+
+**Промт:**
+
+```xml
+The user has accepted the condensed conversation summary you generated. This summary covers important details of the historical conversation with the user which has been truncated.
+<explicit_instructions type="condense_response">It's crucial that you respond by ONLY asking the user what you should work on next. You should NOT take any initiative or make any assumptions about continuing with work. For example you should NOT suggest file changes or attempt to read any files.
+When asking the user what you should work on next, you can reference information in the summary which was just generated. However, you should NOT reference information outside of what's contained in the summary for this response. Keep this response CONCISE.</explicit_instructions>
+```
+
+---
+
+#### 2. Tool Error Response
+
+**Назначение:** Сообщение об ошибке выполнения инструмента.
+
+**Промт:**
+
+```
+The tool execution failed with the following error:
+<error>
+{error message}
+</error>
+```
+
+---
+
+#### 3. No Tools Used Error
+
+**Назначение:** Ошибка, когда AI не использовал инструмент в ответе.
+
+**Промт:**
+
+```
+[ERROR] You did not use a tool in your previous response! Please retry with a tool use.
+
+{toolUseInstructionsReminder}
+
+# Next Steps
+
+If you have completed the user's task, use the attempt_completion tool.
+If you require additional information from the user, use the ask_followup_question tool.
+Otherwise, if you have not completed the task and do not need additional information, then proceed with the next step of the task.
+(This is an automated message, so do not respond to it conversationally.)
+```
+
+---
+
+#### 4. Context Truncation Notice
+
+**Назначение:** Уведомление о том, что часть истории разговора была удалена для экономии контекста.
+
+**Промт:**
+
+```
+[NOTE] Some previous conversation history with the user has been removed to maintain optimal context window length. The initial user task has been retained for continuity, while intermediate conversation history has been removed. Keep this in mind as you continue assisting the user. Pay special attention to the user's latest messages.
+```
+
+---
+
+#### 5. Duplicate File Read Notice
+
+**Назначение:** Уведомление о том, что повторное чтение файла было удалено для экономии контекста.
+
+**Промт:**
+
+```
+[[NOTE] This file read has been removed to save space in the context window. Refer to the latest file read for the most up to date version of this file.]
+```
+
+---
+
+#### 6. Cline Ignore Error
+
+**Назначение:** Сообщение, когда доступ к файлу заблокирован .clineignore.
+
+**Промт:**
+
+```
+Access to {path} is blocked by the .clineignore file settings. You must try to continue in the task without using this file, or ask the user to update the .clineignore file.
+```
+
+---
+
+#### 7. Too Many Mistakes
+
+**Назначение:** Уведомление, когда AI совершает слишком много ошибок и пользователь предоставил обратную связь.
+
+**Промт:**
+
+```
+You seem to be having trouble proceeding. The user has provided the following feedback to help guide you:
+<feedback>
+{user feedback}
+</feedback>
+```
+
+---
+
+### Explicit Instructions (Явные инструкции)
+
+Используются в специальных ситуациях через тег `<explicit_instructions type="...">`:
+
+**Типы:**
+- `deep-planning` - глубокое планирование
+- `condense_response` - после конденсации
+- `new_task` - создание новой задачи
+- `new_rule` - создание нового правила
+- `report_bug` - отчет о баге
+- `subagent` - работа с подагентами
+
+**Особенности:**
+- Используют XML-теги для четкого выделения
+- Содержат директивы MUST/MUST NOT для критичных инструкций
+- Переопределяют обычное поведение AI в специальных случаях
+
+---
+
