@@ -596,3 +596,675 @@ investigation directly impacts the success of the implementation.
 
 ---
 
+## MCP Integration Pipeline
+
+**Файл:** `/src/services/mcp/McpHub.ts`, `/src/core/prompts/system-prompt/components/mcp.ts`
+
+**Описание:** Интеграция с внешними MCP (Model Context Protocol) серверами для расширения возможностей агента.
+
+### ASCII-схема
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│         APPLICATION STARTUP / MCP CONFIG CHANGE             │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    1. McpHub Initialization                                 │
+│  • Read MCP configuration from settings                     │
+│  • For each configured server:                              │
+│    - Parse transport type (stdio/SSE)                       │
+│    - Parse command & args                                   │
+│    - Create server instance                                 │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    2. Server Connection (per server)                        │
+│                                                             │
+│  ┌──────────────────────────────────────────┐              │
+│  │  STDIO Transport:                        │              │
+│  │  • spawn(command, args)                  │              │
+│  │  • Connect stdin/stdout                  │              │
+│  │  • Send initialize request               │              │
+│  └──────────────────────────────────────────┘              │
+│                                                             │
+│  ┌──────────────────────────────────────────┐              │
+│  │  SSE Transport:                          │              │
+│  │  • HTTP GET to endpoint                  │              │
+│  │  • Establish EventSource connection      │              │
+│  │  • Send initialize handshake             │              │
+│  └──────────────────────────────────────────┘              │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    3. Discover Capabilities                                 │
+│  • Receive server info response:                            │
+│    {                                                        │
+│      name: "server-name",                                   │
+│      version: "1.0.0",                                      │
+│      capabilities: {                                        │
+│        tools: [...],                                        │
+│        resources: [...],                                    │
+│        resourceTemplates: [...]                             │
+│      }                                                      │
+│    }                                                        │
+│  • Register server in McpHub registry                       │
+│  • Mark status as "connected"                               │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    4. Include in System Prompt                              │
+│  • PromptBuilder calls getMcp() component                   │
+│  • Format MCP servers list:                                 │
+│                                                             │
+│    ## server-name (`command args`)                          │
+│                                                             │
+│    ### Available Tools                                      │
+│    - tool_name: description                                 │
+│      Input Schema: {json}                                   │
+│                                                             │
+│    ### Resource Templates                                   │
+│    - uri_template (name): description                       │
+│                                                             │
+│    ### Direct Resources                                     │
+│    - uri (name): description                                │
+│                                                             │
+│  • Inject into system prompt MCP SERVERS section            │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    5. Tool Execution Request                                │
+│  • AI calls use_mcp_tool:                                   │
+│    <use_mcp_tool>                                           │
+│      <server_name>server-name</server_name>                 │
+│      <tool_name>tool_name</tool_name>                       │
+│      <arguments>{"key": "value"}</arguments>                │
+│    </use_mcp_tool>                                          │
+│                                                             │
+│  • ToolExecutor routes to UseMcpToolHandler                 │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    6. MCP Tool Execution                                    │
+│  • Validate server exists and is connected                  │
+│  • Parse arguments JSON                                     │
+│  • Send tool call to MCP server via transport:              │
+│    {                                                        │
+│      jsonrpc: "2.0",                                        │
+│      method: "tools/call",                                  │
+│      params: {                                              │
+│        name: "tool_name",                                   │
+│        arguments: {...}                                     │
+│      }                                                      │
+│    }                                                        │
+│  • Set timeout (default 60s)                                │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    7. Receive & Format Result                               │
+│  • Receive MCP server response:                             │
+│    {                                                        │
+│      jsonrpc: "2.0",                                        │
+│      result: {                                              │
+│        content: [{type: "text", text: "..."}]               │
+│      }                                                      │
+│    }                                                        │
+│  • Extract content                                          │
+│  • Format for AI:                                           │
+│    "MCP Tool Result from server-name:                       │
+│     [tool result content]"                                  │
+│  • Return to main loop                                      │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### MCP Resource Access Flow
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│    AI calls access_mcp_resource                             │
+│    <access_mcp_resource>                                    │
+│      <server_name>server-name</server_name>                 │
+│      <uri>resource://path/to/resource</uri>                 │
+│    </access_mcp_resource>                                   │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    Send resource read request                               │
+│    {                                                        │
+│      jsonrpc: "2.0",                                        │
+│      method: "resources/read",                              │
+│      params: { uri: "resource://..." }                      │
+│    }                                                        │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    Receive resource content                                 │
+│    • Parse content (text/binary/json)                       │
+│    • Format for AI context                                  │
+│    • Return to main loop                                    │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### Данные в промте
+
+**MCP Component в System Prompt:**
+```
+MCP SERVERS
+
+The Model Context Protocol (MCP) enables communication between the system and
+locally running MCP servers that provide additional tools and resources to
+extend your capabilities.
+
+# Connected MCP Servers
+
+When a server is connected, you can use the server's tools via the `use_mcp_tool`
+tool, and access the server's resources via the `access_mcp_resource` tool.
+
+{{MCP_SERVERS_LIST}}  ← Динамически генерируется
+```
+
+---
+
+## CLI Subagents Pipeline
+
+**Файл:** `/src/services/subagents/SubagentHandler.ts`
+
+**Описание:** Создание подагентов Cline для исследования кодовой базы в отдельных процессах.
+
+### ASCII-схема
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│         AI DECIDES TO USE SUBAGENT                          │
+│         (researching large codebase, 10+ files)             │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    1. Check if Subagents Enabled                            │
+│  • Verify CLI installed: which cline                        │
+│  • Check settings: subagentsEnabled = true                  │
+│  • Check not already in subagent (prevent nesting)          │
+│  • If all pass → proceed, else → error                      │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    2. AI Calls execute_command                              │
+│    <execute_command>                                        │
+│      <command>cline "find all React components using        │
+│               useState hook and list their names"           │
+│      </command>                                             │
+│    </execute_command>                                       │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    3. Command Transformation                                │
+│  • Detect pattern: command starts with "cline"              │
+│  • Extract prompt: "find all React components..."           │
+│  • Transform command:                                       │
+│    cline "prompt" →                                         │
+│    cline --subagent                                         │
+│          --task="prompt"                                    │
+│          --cwd="$CWD"                                       │
+│          --api-key="$KEY"                                   │
+│          --model="$MODEL"                                   │
+│          --max-tokens=4000                                  │
+│          --no-interactive                                   │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    4. Spawn Subagent Process                                │
+│  • spawn('cline', [...args])                                │
+│  • Set environment variables                                │
+│  • Mark as subagent to prevent nesting                      │
+│  • Subagent starts own Task.startTask() loop                │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    5. Subagent Execution                                    │
+│  • Subagent has own system prompt                           │
+│  • BUT: CLI Subagents component is NOT included             │
+│    (prevents recursive nesting)                             │
+│  • Subagent can:                                            │
+│    - read_file                                              │
+│    - list_files                                             │
+│    - search_files                                           │
+│    - list_code_definition_names                             │
+│    - execute_command (read-only)                            │
+│  • Subagent CANNOT:                                         │
+│    - write_to_file                                          │
+│    - replace_in_file                                        │
+│    - Create more subagents                                  │
+│  • Subagent works until attempt_completion                  │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    6. Collect Subagent Output                               │
+│  • Capture stdout/stderr from subagent                      │
+│  • Wait for process exit                                    │
+│  • Parse final output (attempt_completion result)           │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    7. Return to Parent Agent                                │
+│  • Format subagent result as command output:                │
+│    "Subagent completed:                                     │
+│     [subagent's research findings]"                         │
+│  • Parent agent receives as execute_command result          │
+│  • Parent agent continues with this information             │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### Промты для Subagent
+
+**CLI Subagents Component (для родителя):**
+```
+USING THE CLINE CLI TOOL
+
+The Cline CLI tool can be used to assign Cline AI agents with focused tasks.
+This can be used to keep you focused by delegating information-gathering and
+exploration to separate Cline instances.
+
+Unless you are specifically asked to use this tool, only create agents when
+it seems likely you may be exploring across 10 or more files.
+
+Command Syntax:
+```bash
+cline "your prompt here"
+```
+
+Examples:
+- cline "find all React components that use the useState hook"
+- cline "analyze the authentication flow and provide a summary"
+```
+
+**Subagent НЕ получает:** CLI Subagents component (чтобы избежать рекурсии)
+
+**Данные передаваемые:**
+- **Parent → Subagent:** Task prompt, CWD, API credentials, model config
+- **Subagent → Parent:** Research results, file lists, analysis
+
+---
+
+## Browser Action Pipeline
+
+**Файл:** `/src/services/browser/BrowserManager.ts`
+
+**Описание:** Управление Puppeteer-браузером для тестирования веб-приложений.
+
+### ASCII-схема
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│         AI DECIDES TO USE BROWSER                           │
+│         (testing web app, verifying UI)                     │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    1. Check Browser Support                                 │
+│  • Verify supportsBrowserUse = true (from capabilities)     │
+│  • Check browser not already running                        │
+│  • If not supported → error                                 │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    2. AI Calls browser_action with "launch"                 │
+│    <browser_action>                                         │
+│      <action>launch</action>                                │
+│      <url>http://localhost:3000</url>                       │
+│    </browser_action>                                        │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    3. User Approval (if required)                           │
+│  • Show user: "Allow browser launch?"                       │
+│  • User approves → continue                                 │
+│  • User denies → return toolDenied response                 │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    4. Launch Puppeteer Browser                              │
+│  • puppeteer.launch({                                       │
+│      headless: false,                                       │
+│      defaultViewport: { width: 1280, height: 800 }          │
+│    })                                                       │
+│  • Create new page                                          │
+│  • Set up console log capture                               │
+│  • Navigate to URL                                          │
+│  • Wait for page load                                       │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    5. Take Screenshot                                       │
+│  • page.screenshot({ encoding: 'base64' })                  │
+│  • Capture console logs                                     │
+│  • Format result:                                           │
+│    - Screenshot as base64 image                             │
+│    - Console output (if any)                                │
+│    - Success message                                        │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    6. Return to AI with Visual Context                      │
+│  • AI receives:                                             │
+│    - "Browser launched successfully"                        │
+│    - Screenshot image                                       │
+│    - Console logs                                           │
+│  • AI can now see the page and decide next action           │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    7. Subsequent Browser Actions                            │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │  Click Action:                                       │  │
+│  │  <browser_action>                                    │  │
+│  │    <action>click</action>                            │  │
+│  │    <coordinate>500,300</coordinate>                  │  │
+│  │  </browser_action>                                   │  │
+│  │  → page.mouse.click(500, 300)                        │  │
+│  │  → Take new screenshot                               │  │
+│  └──────────────────────────────────────────────────────┘  │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │  Type Action:                                        │  │
+│  │  <browser_action>                                    │  │
+│  │    <action>type</action>                             │  │
+│  │    <text>test@example.com</text>                     │  │
+│  │  </browser_action>                                   │  │
+│  │  → page.keyboard.type("test@example.com")            │  │
+│  │  → Take new screenshot                               │  │
+│  └──────────────────────────────────────────────────────┘  │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │  Navigate Action:                                    │  │
+│  │  <browser_action>                                    │  │
+│  │    <action>navigate</action>                         │  │
+│  │    <url>http://localhost:3000/about</url>            │  │
+│  │  </browser_action>                                   │  │
+│  │  → page.goto(url)                                    │  │
+│  │  → Take new screenshot                               │  │
+│  └──────────────────────────────────────────────────────┘  │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │  Scroll Action:                                      │  │
+│  │  <browser_action>                                    │  │
+│  │    <action>scroll</action>                           │  │
+│  │    <coordinate>0,500</coordinate>                    │  │
+│  │  </browser_action>                                   │  │
+│  │  → page.evaluate(scrollBy(0, 500))                   │  │
+│  │  → Take new screenshot                               │  │
+│  └──────────────────────────────────────────────────────┘  │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │  Close Action:                                       │  │
+│  │  <browser_action>                                    │  │
+│  │    <action>close</action>                            │  │
+│  │  </browser_action>                                   │  │
+│  │  → browser.close()                                   │  │
+│  │  → Clean up resources                                │  │
+│  └──────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### Промты браузера в Rules
+
+**Browser Rules:**
+```
+- The user may ask generic non-development tasks, such as "what's the latest
+  news" or "look up the weather in San Diego", in which case you might use
+  the browser_action tool to complete the task if it makes sense to do so.
+```
+
+**Browser Wait Rules:**
+```
+- It is critical you wait for the user's response after each tool use.
+  Then if you want to test your work, you might use browser_action to launch
+  the site, wait for the user's response confirming the site was launched
+  along with a screenshot, then perhaps e.g., click a button to test
+  functionality if needed.
+```
+
+**Данные на каждом действии:**
+- **Every action:** Screenshot (base64), Console logs, Success/error message
+- **AI receives:** Visual feedback for decision-making
+
+---
+
+## Tool Execution Pipeline
+
+**Файл:** `/src/services/tool-executor/ToolCoordinator.ts`, `/src/services/tool-executor/handlers/*`
+
+**Описание:** Координация выполнения всех инструментов через паттерн Coordinator.
+
+### ASCII-схема
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│         AI RESPONSE WITH TOOL CALL                          │
+│         (parsed from XML or native format)                  │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    1. ToolCoordinator.execute()                             │
+│  • Receives:                                                │
+│    - toolName: string                                       │
+│    - parameters: Record<string, any>                        │
+│    - context: TaskContext                                   │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    2. Validation Layer                                      │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │  Check 1: Tool Exists?                               │  │
+│  │  • Lookup in handler registry (20+ handlers)         │  │
+│  │  • If not found → return error                       │  │
+│  └──────────────────────────────────────────────────────┘  │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │  Check 2: Mode Restrictions                          │  │
+│  │  • If PLAN MODE:                                     │  │
+│  │    - Allow: plan_mode_respond, read_file,           │  │
+│  │             list_files, search_files,                │  │
+│  │             list_code_definition_names               │  │
+│  │    - Block: write_to_file, replace_in_file,         │  │
+│  │             attempt_completion, act_mode_respond     │  │
+│  │  • If ACT MODE: all tools allowed                    │  │
+│  └──────────────────────────────────────────────────────┘  │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │  Check 3: Required Parameters                        │  │
+│  │  • Validate all required params present              │  │
+│  │  • If missing → return missingToolParameterError     │  │
+│  └──────────────────────────────────────────────────────┘  │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │  Check 4: Too Many Mistakes?                         │  │
+│  │  • Track consecutive errors                          │  │
+│  │  • If > threshold → inject user feedback            │  │
+│  └──────────────────────────────────────────────────────┘  │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    3. Route to Handler                                      │
+│  • Dispatch based on toolName:                              │
+│                                                             │
+│    File Operations:                                         │
+│    • read_file → ReadFileHandler                            │
+│    • write_to_file → WriteToFileHandler                     │
+│    • replace_in_file → ReplaceInFileHandler                 │
+│    • list_files → ListFilesHandler                          │
+│                                                             │
+│    Code Analysis:                                           │
+│    • search_files → SearchFilesHandler                      │
+│    • list_code_definition_names → ListCodeDefHandler       │
+│                                                             │
+│    Commands:                                                │
+│    • execute_command → ExecuteCommandHandler                │
+│                                                             │
+│    Completion:                                              │
+│    • attempt_completion → AttemptCompletionHandler          │
+│    • ask_followup_question → AskFollowupHandler             │
+│                                                             │
+│    Mode-Specific:                                           │
+│    • act_mode_respond → ActModeRespondHandler               │
+│    • plan_mode_respond → PlanModeRespondHandler             │
+│                                                             │
+│    MCP:                                                     │
+│    • use_mcp_tool → UseMcpToolHandler                       │
+│    • access_mcp_resource → AccessMcpResourceHandler         │
+│                                                             │
+│    Browser:                                                 │
+│    • browser_action → BrowserActionHandler                  │
+│                                                             │
+│    Special:                                                 │
+│    • summarize_task → SummarizeTaskHandler                  │
+│    • new_task → NewTaskHandler                              │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    4. Handler Execution                                     │
+│  • Each handler implements ToolHandler interface:           │
+│    interface ToolHandler {                                  │
+│      execute(params, context): Promise<ToolResult>          │
+│    }                                                        │
+│  • Handler performs specific logic                          │
+│  • May require user approval (some tools)                   │
+│  • May call external services (MCP, browser)                │
+│  • May modify filesystem                                    │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    5. Format Result                                         │
+│  • Handler returns ToolResult:                              │
+│    {                                                        │
+│      success: boolean,                                      │
+│      content: string,                                       │
+│      images?: string[],  // Screenshots, charts            │
+│      requiresUserResponse?: boolean                         │
+│    }                                                        │
+│  • Coordinator formats for AI:                              │
+│    - Native: Use tool_result content block                  │
+│    - XML: Wrap in formatted text                            │
+└────────────────────────┬────────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────────┐
+│    6. Return to Main Loop                                   │
+│  • Result appended to conversation                          │
+│  • If tool = attempt_completion → exit loop                 │
+│  • If tool = ask_followup_question → wait for user          │
+│  • Otherwise → continue loop with result as context         │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### Handler Registry (20+ Handlers)
+
+```typescript
+const TOOL_HANDLERS = {
+  // File Operations
+  read_file: ReadFileHandler,
+  write_to_file: WriteToFileHandler,
+  replace_in_file: ReplaceInFileHandler,
+  list_files: ListFilesHandler,
+
+  // Code Analysis
+  search_files: SearchFilesHandler,
+  list_code_definition_names: ListCodeDefinitionNamesHandler,
+
+  // Execution
+  execute_command: ExecuteCommandHandler,
+
+  // Completion
+  attempt_completion: AttemptCompletionHandler,
+  ask_followup_question: AskFollowupQuestionHandler,
+
+  // Mode-Specific
+  act_mode_respond: ActModeRespondHandler,
+  plan_mode_respond: PlanModeRespondHandler,
+
+  // MCP
+  use_mcp_tool: UseMcpToolHandler,
+  access_mcp_resource: AccessMcpResourceHandler,
+  load_mcp_documentation: LoadMcpDocumentationHandler,
+
+  // Browser
+  browser_action: BrowserActionHandler,
+
+  // Web
+  web_fetch: WebFetchHandler,
+
+  // Special
+  summarize_task: SummarizeTaskHandler,
+  new_task: NewTaskHandler,
+}
+```
+
+### Данные на каждом этапе
+
+**2. Validation:**
+- Input: toolName, parameters, mode, context
+- Output: Valid | Error (mode restriction, missing param, etc.)
+
+**4. Handler Execution:**
+- Input: Validated parameters, context
+- Process: File I/O, command execution, API calls, etc.
+- Output: ToolResult with success/failure
+
+**5. Format Result:**
+- Input: ToolResult
+- Transform: Add images, format text, inject prompts (if error)
+- Output: Formatted message for AI
+
+---
+
+## Заключение
+
+Все пайплайны Cline связаны через главный цикл **recursivelyMakeClineRequests**, который:
+
+1. **Строит контекст** - Собирает System Prompt из компонентов
+2. **Отправляет запрос** - Стримит ответ от LLM API
+3. **Парсит инструменты** - Извлекает tool calls из ответа
+4. **Выполняет через Coordinator** - Dispatch к конкретным handlers
+5. **Принимает решения** - Continue loop / Exit / Wait user
+6. **Управляет контекстом** - Summarize при переполнении
+
+### Ключевые точки интеграции
+
+- **Plan Mode ↔ Deep Planning:** Deep Planning активируется в PLAN MODE
+- **Context Management → Summarize:** Автоматически при переполнении
+- **MCP → Tool Execution:** MCP tools выполняются через Coordinator
+- **CLI Subagents → execute_command:** Специальная обработка `cline "..."` команд
+- **Browser → Tool Execution:** browser_action handler управляет Puppeteer
+- **All → Main Loop:** Все результаты возвращаются в recursivelyMakeClineRequests
+
+**Всего задокументировано:** 8 основных пайплайнов, 20+ инструментов, 150+ промт-файлов
+
